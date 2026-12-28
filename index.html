@@ -1,0 +1,160 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Vaultline</title>
+<style>
+*{box-sizing:border-box}html,body{background:#000;color:white;margin:0;font:15px/1.3 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
+main{padding:21px 17px}header,.row,.pair{display:flex;align-items:center;justify-content:space-between;gap:10px}
+header{margin-bottom:20px}strong{font-size:26px;letter-spacing:-1px}small,footer{font-size:13px;color:#b9b9be}header small{background:#202020;padding:6px 11px;border-radius:20px;font-weight:600}
+section{padding:20px;border-radius:22px;background:linear-gradient(125deg,#282828,#101010);border:1px solid #333;margin-bottom:16px}
+h1{font-size:36px;letter-spacing:-1.6px;margin:6px 0 18px;line-height:1.2}h2{font-size:17px;color:white;margin:22px 0 6px}
+.row{padding:11px 0;border-bottom:1px solid #242424}section .row{padding:12px 0 0;border:0;border-top:1px solid #383838}
+button{color:white;background:#202020;font:600 15px "Segoe UI",sans-serif;padding:13px 4px;border:0;border-radius:24px;width:100%;text-align:center;cursor:pointer}
+button:focus{outline:none}button.pk-focus{outline:2px solid white;outline-offset:3px}button.primary{background:white;color:black}
+footer{text-align:center;margin-top:20px}.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.keys button{font-size:19px;padding:10px 0}.notice{font-size:14px;color:#ddd;margin:15px 0;overflow-wrap:anywhere}
+i{font-style:normal;display:inline-block;width:28px;text-align:center;border-radius:50%;background:#222;padding:4px 0;margin-right:8px}
+
+header{margin-bottom:13px}.pair{margin-top:11px}.row{padding:9px 0}
+.pair button{font-size:14px;min-width:0}
+h1{font-size:32px;margin-bottom:12px}h2{margin:15px 0 7px}
+.notice:empty{display:none}.wide,.vault{margin-top:14px}
+.vault{padding:10px 15px;text-align:left;border-radius:17px}
+.vault .row{padding:2px 0 5px;border:none;font-size:14px;overflow-wrap:anywhere}
+.track{height:5px;border-radius:6px;background:#49494c;overflow:hidden;margin:9px 0}
+.track div{height:100%;background:white}
+label{display:block;margin:20px 0}input{display:block;margin-top:8px;width:100%;background:#191919;color:white;padding:13px;border-radius:14px}
+.tier{position:relative;overflow:hidden;isolation:isolate}
+.tier:before{content:"";position:absolute;inset:0;z-index:-1;background:repeating-radial-gradient(ellipse at 116% -40%,transparent 0 10px,#ffffff12 11px 12px);mask-image:linear-gradient(90deg,transparent 25%,black)}
+.t1{background:linear-gradient(120deg,#101010,#414141)}
+.t2{background:linear-gradient(40deg,#181818,#484848,#121212)}
+.t3{background:repeating-linear-gradient(115deg,#161616,#454545 40%,#141414 80%)}
+.t4{background:linear-gradient(115deg,#eee,#aaa,#fff);color:black}.t4 small{color:#222}.t4 .track div{background:black}.t4 .track{background:#aaa}
+footer{margin-top:14px}
+</style></head><body><main><header><strong>Vaultline</strong><small>USD</small></header><div id="view">Connecting…</div><footer id="hint"></footer></main>
+<script>
+const view=document.querySelector('#view'), hint=document.querySelector('#hint')
+const cash=n=>'$'+n.toLocaleString('en-US')
+let data,stage='home',digits='',sign=1,busy=false,actions=[],buttons=[]
+function show(html,ops,tip='Arrows to move · Enter to select'){
+ view.innerHTML=html;actions=ops;buttons=[...view.querySelectorAll('button')]
+ buttons.forEach((b,i)=>b.onclick=()=>activate(i))
+ hint.textContent=tip;
+}
+function activate(i){if(!busy&&actions[i])actions[i]()}
+function fail(text){
+ stage='error';show('<h2>Check account</h2><p class="notice"></p><button>Refresh balances</button>',[refresh])
+ view.querySelector('p').textContent=text
+}
+async function request(op,...args){
+ if(busy)return
+ busy=true;hint.textContent='Checking…'
+ try{
+  const r=await phone.call('vaultline',op,...args)
+  if(r.error)return fail(r.error)
+  if(!Number.isSafeInteger(r.balance)||!Number.isSafeInteger(r.bank))throw Error()
+  if(typeof r.saved!=='number')return fail('Update Vaultline.luau to 0.2.')
+  if(!Array.isArray(r.vaults))r.vaults=[]
+  data=r
+  document.querySelector('header small').textContent=tiers[level()][0]
+  if(['configure','move','remove'].includes(op))return vaults()
+  if(op==='review'&&r.token)confirmPage()
+  else home()
+ }catch(e){fail(op==='send'?'Result unknown. Check balances before retrying.':'No reply. Check Vaultline.luau and the VISE log.')}
+ finally{busy=false}
+}
+function refresh(){request('status')}
+const tiers=[['Standard',0],['Plus',10000],['Premium',100000],['Metal',500000],['Ultra',1000000]]
+const free=()=>data.balance-data.saved
+const level=()=>tiers.reduce((i,t,j)=>data.balance>=t[1]?j:i,0)
+const row=(k,v)=>'<div class="row"><small>'+k+'</small><b>'+v+'</b></div>'
+const meter=(n,g)=>'<div class="track"><div style="width:'+Math.min(100,n/g*100)+'%"></div></div>'
+const btn=(label,cls='')=>'<button class="'+cls+'">'+label+'</button>'
+const pair=(a,b)=>'<div class="pair">'+a+b+'</div>'
+let slot=0,returnPage=home
+function page(html,ops,back=home,tip='Back to return'){
+ stage='sub';returnPage=back;show(html,ops,tip)
+}
+function home(){
+ stage='home'
+ const rows=data.history.split(',').filter(Boolean).map(Number).filter(Number.isSafeInteger).slice(0,3)
+ show('<section class="tier t'+level()+'"><small>Available</small><h1>'+cash(free())+'</h1>'+row('BuckMe',cash(data.bank))+'</section>'+
+ pair(btn('＋ Add money','primary'),btn('↗ To BuckMe'))+
+ pair(btn('Vaults · '+cash(data.saved)),btn('Statistics'))+
+ '<div class="notice"></div><h2>Recent transfers</h2>'+
+ (rows.map(n=>'<div class="row"><span><i>'+(n>0?'↙':'↗')+'</i>'+(n>0?'From':'To')+' BuckMe</span><b>'+(n>0?'+':'−')+cash(Math.abs(n))+'</b></div>').join('')||'<small>No transfers yet</small>'),
+ [()=>amount(1),()=>amount(-1),vaults,stats],'Select an action · Back to close')
+ view.querySelector('.notice').textContent=data.message
+}
+function stats(){
+ const next=tiers[level()+1]
+ page('<section class="tier t'+level()+'"><small>Total in Vaultline</small><h1>'+cash(data.balance)+'</h1>'+
+ (next?'<small>'+cash(next[1]-data.balance)+' to '+next[0]+'</small>'+meter(data.balance,next[1]):'<small>Ultra · Highest tier</small>')+'</section>'+
+ row('Available',cash(free()))+row('In vaults',cash(data.saved))+
+ '<h2>Since update 0.2</h2>'+row('From BuckMe',cash(data.inflow))+row('To BuckMe',cash(data.outflow))+row('Highest total',cash(data.peak))+
+ btn('View all tiers','wide'),[()=>page('<h2>Wealth tiers</h2>'+tiers.map(([n,t],i)=>row(n+(i===level()?' • Current':''),cash(t))).join('')+'<p class="notice">Your tier follows your total in Vaultline, including vaults. It changes your card design.</p>'+btn('Statistics'),[stats],stats)])
+}
+function progress(v){
+ if(!v.goal)return '<small>No goal set</small>'
+ return meter(v.amount,v.goal)+'<small>'+(v.amount>=v.goal?'Goal reached':Math.floor(100*v.amount/v.goal)+'% of '+cash(v.goal))+'</small>'
+}
+function vaults(){
+ const ops=data.vaults.map((v,i)=>()=>{slot=i+1;detail()})
+ let html='<h2>Savings vaults</h2>'+row('Available',cash(free()))+
+ data.vaults.map(v=>btn('<span class="row">'+v.name+'<b>'+cash(v.amount)+'</b></span>'+progress(v),'vault')).join('')
+ if(ops.length<3){html+=btn('＋ New vault','primary wide');ops.push(()=>{slot=0;configure()})}
+ page(html,ops,home,data.message||'Up to three vaults · Back to return')
+ data.message=''
+}
+const current=()=>data.vaults[slot-1]
+function detail(){
+ const v=current()
+ let html='<section><small>'+v.name+'</small><h1>'+cash(v.amount)+'</h1>'+progress(v)+'</section>'+row('Available',cash(free()))+
+ pair(btn('Put in','primary'),btn('Take out'))+btn('Edit name or goal','wide')
+ const ops=[()=>amount(1,true),()=>amount(-1,true),configure]
+ if(!v.amount){
+  html+=btn('Delete empty vault','wide')
+  ops.push(()=>page('<h2>Delete '+v.name+'?</h2>'+pair(btn('Cancel'),btn('Delete')),[detail,()=>edit('remove',0)],detail))
+ }
+ page(html,ops,vaults,'Back to vaults')
+}
+function configure(){
+ const v=current()||{name:'Vault '+(data.vaults.length+1),goal:0}
+ page('<h2>'+(slot?'Edit vault':'Create vault')+'</h2><label>Name<input id="name" type="text" maxlength="18" value="'+v.name+'"></label><label>Goal in dollars<input id="goal" type="text" inputmode="numeric" value="'+(v.goal||'')+'" placeholder="Optional"></label><p class="notice">Leave the goal blank to save without a target. You can change it later.</p>'+btn('Save vault','primary'),[()=>{
+ const name=view.querySelector('#name').value.trim(),g=view.querySelector('#goal').value.trim()
+ if(!/^[a-zA-Z0-9 _-]{1,18}$/.test(name)){hint.textContent='Use 1–18 letters, digits, spaces, _ or -';return}
+ if(!/^[0-9]{0,9}$/.test(g)){hint.textContent='Use up to nine digits for the goal';return}
+ edit('configure',+g,name)
+ }],slot?detail:vaults,'Select a field, type, then press Enter')
+}
+function edit(op,value,name=''){request(op,slot,value,name,data.revision,data.gen)}
+let internal=false,limit=0
+function amount(dir,inside=false){
+ internal=inside;sign=dir;stage='amount';digits=''
+ const keys=['1','2','3','4','5','6','7','8','9','⌫','0','Max']
+ const source=inside?(dir>0?free():current().amount):(dir>0?data.bank:free())
+ limit=Math.min(inside?999999999:999999,source)
+ const title=inside?(dir>0?'Put in ':'Take from ')+current().name:(dir>0?'BuckMe → Vaultline':'Vaultline → BuckMe')
+ show('<section><small>'+title+'</small><h1>$0</h1><small>Available '+cash(source)+'</small></section><div class="keys">'+keys.map(k=>btn(k)).join('')+'</div>'+btn('Review transfer','primary'),
+ [...keys.map(k=>()=>input(k)),()=>{
+ if(!+digits||+digits>limit){hint.textContent=limit?'Enter $1 to '+cash(limit):'No funds available';return}
+ if(inside)confirmPage();else request('review',sign*Number(digits))
+ }],'Back to cancel')
+}
+function input(k){
+ if(k==='Max')digits=String(limit)
+ else if(k==='⌫')digits=digits.slice(0,-1)
+ else if(digits.length<(internal?9:6))digits=String(Number(digits+k))
+ view.querySelector('h1').textContent=cash(+digits)
+}
+function confirmPage(){
+ stage='review';const d=sign*Number(digits)
+ const title=internal?(d>0?'Put in ':'Take from ')+current().name:(d>0?'BuckMe → Vaultline':'Vaultline → BuckMe')
+ show('<section><small>'+title+'</small><h1>'+cash(Math.abs(d))+'</h1>'+row('Available after',cash(free()+(internal?-d:d)))+
+ (internal?row('Vault after',cash(current().amount+d)):row('BuckMe after',cash(data.bank-d)))+'</section>'+pair(btn('Cancel'),btn('Confirm','primary')),
+ [internal?detail:refresh,()=>internal?edit('move',d):request('send',data.token)],internal?'BuckMe stays unchanged':'Confirm within 30 seconds')
+}
+addEventListener('phone-back',e=>{
+ if(busy){e.preventDefault();return}
+ if(stage==='sub'){e.preventDefault();returnPage()}
+ else if(stage==='review'||stage==='amount'){e.preventDefault();if(internal)detail();else refresh()}
+})
+refresh()
+</script></body></html>
